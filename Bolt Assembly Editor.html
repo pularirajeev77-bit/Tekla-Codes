@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bolt Assembly Editor</title>
+<style>
+/* Layout: one working screen. File actions on top, tabs, row actions, grid fills the rest. */
+:root{
+  --bg:#f3f5f7; --panel:#ffffff; --fg:#18222c; --muted:#5d6b78; --line:#d3dae1;
+  --accent:#0b62a8; --accent-fg:#ffffff; --sel:#e2eefa;
+  --err:#b3261e; --err-bg:#fde7e5; --warn:#8a5a00; --warn-bg:#fff2cf; --ok:#1c6b3a;
+  --mono:ui-monospace,"Cascadia Mono",Consolas,Menlo,monospace;
+  --sans:"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#12171c; --panel:#1b2229; --fg:#e4eaf0; --muted:#94a2b0; --line:#313c47;
+  --accent:#5aa9e6; --accent-fg:#0b141c; --sel:#22364a;
+  --err:#ff8a80; --err-bg:#4a1f1c; --warn:#ffcc66; --warn-bg:#44360f; --ok:#7bd49b;
+  color-scheme:dark;
+}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 var(--sans);padding:16px;display:flex;flex-direction:column;gap:12px;min-height:100vh}
+h1{font-size:20px;margin:0}
+.sub{color:var(--muted);font-size:13px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.sp{flex:1}
+button,select,input[type=search],input[type=text],input[type=number]{font:inherit;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:6px 10px}
+input[type=number]{width:84px}
+button{cursor:pointer}
+button:hover{border-color:var(--accent)}
+button.pri{background:var(--accent);color:var(--accent-fg);border-color:var(--accent);font-weight:600}
+button:disabled{opacity:.45;cursor:not-allowed}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+label.chk{display:flex;gap:6px;align-items:center;color:var(--muted);font-size:13px}
+#msg{padding:8px 12px;border-radius:4px;border:1px solid var(--line);background:var(--panel);font-size:13px}
+#msg.err{border-color:var(--err);background:var(--err-bg);color:var(--err)}
+#msg.ok{border-color:var(--ok);color:var(--ok)}
+#tabs{display:flex;flex-wrap:wrap;gap:6px}
+#tabs button.on{background:var(--sel);border-color:var(--accent);font-weight:600}
+#series{padding:8px 12px;border:1px solid var(--line);border-radius:4px;background:var(--panel)}
+.wrap{flex:1;min-height:260px;max-height:66vh;overflow:auto;border:1px solid var(--line);border-radius:4px;background:var(--panel)}
+table{border-collapse:collapse;font:13px var(--mono);font-variant-numeric:tabular-nums;width:max-content;min-width:100%}
+th,td{border-bottom:1px solid var(--line);border-right:1px solid var(--line);padding:5px 8px;white-space:pre;text-align:left}
+th{position:sticky;top:0;background:var(--bg);font:600 12px var(--sans);z-index:1}
+th small{display:block;font-weight:400;color:var(--muted);font-family:var(--mono)}
+td.n,th.n{color:var(--muted);text-align:right;user-select:none}
+tr.sel td{background:var(--sel)}
+td.e{background:var(--err-bg);box-shadow:inset 0 0 0 1px var(--err)}
+td.w{background:var(--warn-bg)}
+td[data-c]{min-width:64px}
+td[data-c]:focus{outline:2px solid var(--accent);outline-offset:-2px;background:var(--panel)}
+#stat{font-size:13px;color:var(--muted)}
+#stat b.e{color:var(--err)} #stat b.w{color:var(--warn)}
+details{font-size:13px;color:var(--muted);max-width:90ch}
+details summary{cursor:pointer;color:var(--fg);font-weight:600}
+details li{margin:4px 0}
+code{font-family:var(--mono);background:var(--bg);padding:1px 4px;border-radius:3px}
+</style>
+</head>
+<body>
+
+<div>
+  <h1>Bolt Assembly Editor</h1>
+  <div class="sub" id="fileinfo"></div>
+</div>
+
+<div class="bar">
+  <button id="bExpT" class="pri">Export .bass for Tekla</button>
+  <input type="text" id="fname" value="bolt_assemblies.bass" title="File name for the Tekla export" size="22">
+  <button id="bOpen">Open .bass</button>
+  <span class="sp"></span>
+  <button id="bExpC">Export CSV (this tab)</button>
+  <button id="bImpC">Import CSV (this tab)</button>
+  <select id="mode" title="What Open .bass and Import CSV do with rows already here">
+    <option value="merge">Opening adds / updates rows</option>
+    <option value="replace">Opening replaces rows</option>
+  </select>
+  <input type="file" id="fT" hidden>
+  <input type="file" id="fC" accept=".csv,.txt" hidden>
+</div>
+
+<div id="msg"></div>
+<div id="tabs"></div>
+
+<div class="bar">
+  <button id="bAdd">+ Add row</button>
+  <button id="bDup">Duplicate selected</button>
+  <button id="bDel">Delete selected</button>
+  <button id="bSer">Length series…</button>
+  <button id="bUndo">Undo</button>
+  <input type="search" id="q" placeholder="Filter rows…">
+  <span class="sp"></span>
+  <span id="stat"></span>
+</div>
+
+<div id="series" class="bar" hidden>
+  <span>Copy each selected bolt to lengths from</span><input type="number" id="sFrom" value="30">
+  <span>to</span><input type="number" id="sTo" value="100">
+  <span>step</span><input type="number" id="sStep" value="5">
+  <button id="sGo" class="pri">Create</button><button id="sNo">Cancel</button>
+</div>
+
+<div class="wrap"><table id="grid"></table></div>
+
+<details open>
+  <summary>How to get it into Tekla</summary>
+  <ol>
+    <li>Fill in the <b>Assemblies</b> tab. Each assembly points to a bolt standard, up to three washer standards and up to two nut standards. Leave a washer or nut blank if the assembly does not use it.</li>
+    <li>Make sure the <b>Bolts</b>, <b>Nuts</b> and <b>Washers</b> tabs hold every size of the standards your assemblies point to, unless those standards are already in your Tekla bolt catalog.</li>
+    <li>Click <b>Export .bass for Tekla</b>.</li>
+    <li>In Tekla: <b>File menu → Catalogs → Bolt assembly catalog</b>. Click <b>Import</b>, pick the <code>.bass</code> file, then <b>OK</b> and confirm saving to the model folder.</li>
+    <li>Back up <code>assdb.db</code> and <code>screwdb.db</code> from the model folder first, and try one renamed assembly before a big import.</li>
+  </ol>
+  <p>Red cell: must be fixed before export (blank name, text where a number is needed). Yellow cell: check it (duplicate name, or a standard that has no parts in this file).</p>
+  <p>Column titles show a readable name with the file's own field name under it. Names ending in “?” are my reading of your sample file, not confirmed by Tekla documentation. Type codes seen in the sample: 3 = bolt, 101 = nut, 201 = washer.</p>
+  <p>CSV works one tab at a time. The header row must keep the field names (second line of each column title). Excel drops leading zeros in standards such as <code>0125</code>; format those columns as text.</p>
+</details>
+
+<script>
+const $=id=>document.getElementById(id);
+const STARTER={"BoltAssemblies":[{"add_dist":0,"ass_din":"SS316","din":"SS316","grade":"","material":"","nut1_din":"934","nut2_din":"934","prod_grade":"","screw_din":"SS316","short_name":"SS316","surf_finish":"","washer1_din":"126","washer2_din":"126","washer3_din":"126"}],"Bolts":[{"diameter":12,"din":"SS316","length":25,"name":"M12*25-SS316","p1":7.5,"p2":25,"p3":0,"p4":18,"p5":20.8,"p6":2,"type":3,"weight":40},{"diameter":10,"din":"934","length":0,"name":"NUT10-934","p1":8,"p2":8,"p3":10,"p4":17,"p5":0,"p6":0,"type":101,"weight":15.9},{"diameter":12,"din":"934","length":0,"name":"NUT12-934","p1":10,"p2":10,"p3":12,"p4":19,"p5":20.88,"p6":0,"type":101,"weight":15.9},{"diameter":16,"din":"934","length":0,"name":"NUT16-934","p1":13,"p2":13,"p3":16,"p4":24,"p5":26.17,"p6":0,"type":101,"weight":30.8},{"diameter":20,"din":"934","length":0,"name":"NUT20-934","p1":16,"p2":16,"p3":22,"p4":30,"p5":32.95,"p6":0,"type":101,"weight":60.3},{"diameter":24,"din":"934","length":0,"name":"NUT24-934","p1":19,"p2":19,"p3":24,"p4":36,"p5":39.55,"p6":0,"type":101,"weight":103},{"diameter":27,"din":"934","length":0,"name":"NUT27-934","p1":22,"p2":22,"p3":27,"p4":41,"p5":45.2,"p6":0,"type":101,"weight":154},{"diameter":30,"din":"934","length":0,"name":"NUT30-934","p1":24,"p2":24,"p3":30,"p4":46,"p5":50.85,"p6":0,"type":101,"weight":216},{"diameter":36,"din":"934","length":0,"name":"NUT36-934","p1":29,"p2":29,"p3":36,"p4":55,"p5":60.79,"p6":0,"type":101,"weight":369},{"diameter":42,"din":"934","length":0,"name":"NUT42-934","p1":43,"p2":43,"p3":0,"p4":65,"p5":72,"p6":0,"type":101,"weight":610},{"diameter":48,"din":"934","length":0,"name":"NUT48-934","p1":39,"p2":39,"p3":0,"p4":75,"p5":84,"p6":0,"type":101,"weight":924},{"diameter":5,"din":"934","length":0,"name":"NUT5-934","p1":4,"p2":4,"p3":5,"p4":8,"p5":0,"p6":0,"type":101,"weight":1.23},{"diameter":6,"din":"934","length":0,"name":"NUT6-934","p1":5,"p2":5,"p3":6,"p4":10,"p5":0,"p6":0,"type":101,"weight":2.5},{"diameter":8,"din":"934","length":0,"name":"NUT8-934","p1":6.5,"p2":6.5,"p3":8,"p4":13.5,"p5":0,"p6":0,"type":101,"weight":5.2},{"diameter":10,"din":"126","length":0,"name":"WASHER10-126","p1":2,"p2":2,"p3":11,"p4":20,"p5":0,"p6":0,"type":201,"weight":4.08},{"diameter":12,"din":"126","length":0,"name":"WASHER12-126","p1":2.5,"p2":2.5,"p3":13.5,"p4":24,"p5":0,"p6":0,"type":201,"weight":6.27},{"diameter":14,"din":"126","length":0,"name":"WASHER14-126","p1":2.5,"p2":2.5,"p3":15.5,"p4":28,"p5":0,"p6":0,"type":201,"weight":8.6},{"diameter":16,"din":"126","length":0,"name":"WASHER16-126","p1":3,"p2":3,"p3":17.5,"p4":30,"p5":0,"p6":0,"type":201,"weight":11.3},{"diameter":18,"din":"126","length":0,"name":"WASHER18-126","p1":3,"p2":3,"p3":20,"p4":34,"p5":0,"p6":0,"type":201,"weight":14.7},{"diameter":20,"din":"126","length":0,"name":"WASHER20-126","p1":3,"p2":3,"p3":22,"p4":37,"p5":0,"p6":0,"type":201,"weight":17.2},{"diameter":24,"din":"126","length":0,"name":"WASHER24-126","p1":4,"p2":4,"p3":26,"p4":44,"p5":0,"p6":0,"type":201,"weight":32.3},{"diameter":27,"din":"126","length":0,"name":"WASHER27-126","p1":4,"p2":4,"p3":30,"p4":50,"p5":0,"p6":0,"type":201,"weight":42.3},{"diameter":30,"din":"126","length":0,"name":"WASHER30-126","p1":4,"p2":4,"p3":33,"p4":56,"p5":0,"p6":0,"type":201,"weight":62.15},{"diameter":36,"din":"126","length":0,"name":"WASHER36-126","p1":5,"p2":5,"p3":39,"p4":66,"p5":0,"p6":0,"type":201,"weight":92},{"diameter":4,"din":"126","length":0,"name":"WASHER4-126","p1":0.8,"p2":0.8,"p3":4.5,"p4":9,"p5":0,"p6":0,"type":201,"weight":0.4},{"diameter":42,"din":"126","length":0,"name":"WASHER42-126","p1":8,"p2":8,"p3":45,"p4":78,"p5":0,"p6":0,"type":201,"weight":183},{"diameter":48,"din":"126","length":0,"name":"WASHER48-126","p1":8,"p2":8,"p3":52,"p4":92,"p5":0,"p6":0,"type":201,"weight":294},{"diameter":5,"din":"126","length":0,"name":"WASHER5-126","p1":1,"p2":1,"p3":5.5,"p4":10,"p5":0,"p6":0,"type":201,"weight":0.44},{"diameter":56,"din":"126","length":0,"name":"WASHER56-126","p1":10,"p2":10,"p3":62,"p4":105,"p5":0,"p6":0,"type":201,"weight":425},{"diameter":6,"din":"126","length":0,"name":"WASHER6-126","p1":1.6,"p2":1.6,"p3":6.6,"p4":12,"p5":0,"p6":0,"type":201,"weight":1.14},{"diameter":60,"din":"126","length":0,"name":"WASHER60-126","p1":10,"p2":10,"p3":66,"p4":110,"p5":0,"p6":0,"type":201,"weight":455},{"diameter":64,"din":"126","length":0,"name":"WASHER64-126","p1":10,"p2":10,"p3":70,"p4":115,"p5":0,"p6":0,"type":201,"weight":492},{"diameter":8,"din":"126","length":0,"name":"WASHER8-126","p1":1.6,"p2":1.6,"p3":9,"p4":16,"p5":0,"p6":0,"type":201,"weight":2.14}]};
+const NUMK=new Set(['add_dist','diameter','length','p1','p2','p3','p4','p5','p6','type','weight']);
+const A_KEYS=['ass_din','short_name','din','screw_din','washer1_din','washer2_din','washer3_din','nut1_din','nut2_din','material','grade','prod_grade','surf_finish','add_dist'];
+const P_KEYS=['name','din','type','diameter','length','p1','p2','p3','p4','p5','p6','weight'];
+const A_LAB={ass_din:'Assembly name',short_name:'Short name',din:'Standard',screw_din:'Bolt standard',washer1_din:'Washer 1 standard',washer2_din:'Washer 2 standard',washer3_din:'Washer 3 standard',nut1_din:'Nut 1 standard',nut2_din:'Nut 2 standard',material:'Material',grade:'Grade',prod_grade:'Tolerance / product grade',surf_finish:'Finish',add_dist:'Additional length'};
+const P_BASE={name:'Name',din:'Standard',type:'Type code',diameter:'Diameter',length:'Length',weight:'Weight'};
+const P_LAB={
+  B:{...P_BASE,p1:'Head thickness?',p2:'Thread length?',p3:'p3',p4:'Across flats?',p5:'Across corners?',p6:'p6'},
+  N:{...P_BASE,p1:'Thickness?',p2:'Calc thickness?',p3:'Inner diameter?',p4:'Across flats?',p5:'Across corners?',p6:'p6'},
+  W:{...P_BASE,p1:'Thickness?',p2:'Calc thickness?',p3:'Inner diameter?',p4:'Outer diameter?',p5:'p5',p6:'p6'},
+  O:{...P_BASE}};
+const TABS=[{k:'A',name:'Assemblies'},{k:'B',name:'Bolts',def:3},{k:'N',name:'Nuts',def:101},{k:'W',name:'Washers',def:201},{k:'O',name:'Other parts',def:0}];
+const kind=t=>{t=Number(t);return !isFinite(t)||t<0?'O':t<100?'B':t<200?'N':t<300?'W':'O'};
+
+let S={A:[],P:[]},cur='A',undo=[],rid=1,sel=new Set(),loaded=null;
+const wrap=d=>({id:rid++,d});
+const isA=()=>cur==='A';
+const rows=()=>isA()?S.A:S.P.filter(r=>kind(r.d.type)===cur);
+const nameKey=()=>isA()?'ass_din':'name';
+function cols(){const base=isA()?A_KEYS:P_KEYS,extra=new Set();rows().forEach(r=>Object.keys(r.d).forEach(k=>{if(!base.includes(k))extra.add(k)}));return base.concat([...extra].sort())}
+const label=k=>(isA()?A_LAB:P_LAB[cur])[k]||k;
+const show=v=>v==null?'':String(v);
+function toVal(k,txt){txt=txt.replace(/ /g,' ').replace(/[\r\n\t]+/g,' ').trim();
+  if(NUMK.has(k)){const t=txt.replace(',','.');return t!==''&&isFinite(Number(t))?Number(t):txt}
+  return txt}
+function snap(){undo.push(JSON.stringify(S));if(undo.length>60)undo.shift()}
+function say(t,cls){const m=$('msg');m.textContent=t;m.className=cls||''}
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+/* ---------- .bass read / write ---------- */
+function parseBass(text){
+  let j;try{j=JSON.parse(text.replace(/^﻿/,''))}catch(e){throw new Error('Not opened: this file is not in the .bass layout this editor knows (JSON). Nothing was changed.')}
+  if(!j||!Array.isArray(j.BoltAssemblies)&&!Array.isArray(j.Bolts))throw new Error('Not opened: no BoltAssemblies or Bolts list found in this file. Nothing was changed.');
+  return{A:(j.BoltAssemblies||[]).map(wrap),P:(j.Bolts||[]).map(wrap)}}
+function sorted(d){const o={};Object.keys(d).sort().forEach(k=>o[k]=d[k]);return JSON.stringify(o)}
+function bassText(){const E='\r\n',list=a=>a.map(r=>sorted(r.d)).join(E+','+E);
+  return '{"BoltAssemblies":['+E+list(S.A)+E+E+']'+E+',"Bolts":['+E+list(S.P)+E+E+']'+E+'}'+E}
+function mergeInto(arr,add,key){let upd=0,neu=0;add.forEach(r=>{const i=arr.findIndex(x=>x.d[key]===r.d[key]);if(i>=0){arr[i].d=r.d;upd++}else{arr.push(r);neu++}});return[neu,upd]}
+
+/* ---------- validation ---------- */
+function check(){
+  const rs=rows(),ks=cols(),nk=nameKey(),flags=new Map();let e=0,w=0;
+  const seen={};rs.forEach(r=>{const v=show(r.d[nk]);seen[v]=(seen[v]||0)+1});
+  const have={B:new Set(),N:new Set(),W:new Set(),O:new Set()};S.P.forEach(r=>have[kind(r.d.type)].add(show(r.d.din)));
+  const ref={screw_din:'B',nut1_din:'N',nut2_din:'N',washer1_din:'W',washer2_din:'W',washer3_din:'W'};
+  rs.forEach(r=>{const f=ks.map(k=>{const v=r.d[k],s=show(v);
+      if(k===nk&&s==='')return['e','Name is blank'];
+      if(NUMK.has(k)&&typeof v!=='number')return['e','Needs a number'];
+      if(isA()&&k==='screw_din'&&s==='')return['e','Bolt standard is blank'];
+      if(!isA()&&k==='din'&&s==='')return['e','Standard is blank'];
+      if(k===nk&&seen[s]>1)return['w','Duplicate name'];
+      if(isA()&&ref[k]&&s!==''&&!have[ref[k]].has(s))return['w','No parts with this standard in this file. Fine only if it already exists in your Tekla bolt catalog.'];
+      return null});
+    f.forEach(x=>{if(x)x[0]==='e'?e++:w++});flags.set(r.id,f)});
+  return{flags,e,w,count:rs.length}}
+function allErrors(){const keep=cur;let n=0;const per=[];for(const t of TABS){cur=t.k;const c=check();if(c.e)per.push(`${t.name}: ${c.e}`);n+=c.e}cur=keep;return{n,per}}
+
+/* ---------- rendering ---------- */
+function render(){
+  $('fileinfo').textContent=(loaded?`Started from ${loaded}`:'Starter data from your SS316.bass sample')+` · ${S.A.length} assemblies, ${S.P.length} parts`;
+  $('tabs').innerHTML=TABS.filter(t=>t.k!=='O'||S.P.some(r=>kind(r.d.type)==='O')||cur==='O').map(t=>{
+    const n=t.k==='A'?S.A.length:S.P.filter(r=>kind(r.d.type)===t.k).length;return `<button data-k="${t.k}" class="${t.k===cur?'on':''}">${t.name} (${n})</button>`}).join('');
+  $('bSer').hidden=cur!=='B';if(cur!=='B')$('series').hidden=true;
+  const ks=cols();
+  let h='<thead><tr><th class="n"><input type="checkbox" id="all" title="Select all"></th><th class="n">#</th>'+ks.map(k=>`<th>${esc(label(k))}<small>${esc(k)}</small></th>`).join('')+'</tr></thead><tbody>';
+  rows().forEach((r,ri)=>{h+=`<tr data-id="${r.id}"${sel.has(r.id)?' class="sel"':''}><td class="n"><input type="checkbox" class="pick"${sel.has(r.id)?' checked':''}></td><td class="n">${ri+1}</td>`+
+    ks.map(k=>`<td data-c="${esc(k)}" contenteditable="true" spellcheck="false">${esc(show(r.d[k]))}</td>`).join('')+'</tr>'});
+  $('grid').innerHTML=h+'</tbody>';flagsAndFilter()}
+function flagsAndFilter(){
+  const{flags,e,w,count}=check(),q=$('q').value.trim().toLowerCase();
+  for(const tr of $('grid').tBodies[0].rows){const f=flags.get(+tr.dataset.id);let txt='';
+    tr.querySelectorAll('td[data-c]').forEach((td,i)=>{td.className=f[i]?f[i][0]:'';td.title=f[i]?f[i][1]:'';txt+=td.textContent.toLowerCase()+'\u0001'});
+    tr.hidden=!!q&&!txt.includes(q)}
+  $('stat').innerHTML=`${count} rows · <b class="${e?'e':''}">${e} errors</b> · <b class="${w?'w':''}">${w} warnings</b>`;
+  $('bUndo').disabled=!undo.length;$('bDup').disabled=$('bDel').disabled=$('bSer').disabled=!sel.size}
+
+/* ---------- editing ---------- */
+const grid=$('grid'),byId=id=>S.A.find(r=>r.id===id)||S.P.find(r=>r.id===id);
+grid.addEventListener('focusout',ev=>{const t=ev.target;if(t.dataset.c==null)return;const r=byId(+t.parentNode.dataset.id);if(!r)return;
+  const k=t.dataset.c,nv=toVal(k,t.textContent);
+  if(nv!==r.d[k]&&!(r.d[k]==null&&nv==='')){snap();r.d[k]=nv;if(k==='type'&&!isA()&&kind(nv)!==cur){render();say('Type code changed, so the row moved to another tab.');return}}
+  t.textContent=show(r.d[k]);flagsAndFilter()});
+grid.addEventListener('keydown',ev=>{if(ev.key!=='Enter')return;ev.preventDefault();const t=ev.target;if(t.dataset.c==null)return;
+  let tr=t.parentNode.nextElementSibling;while(tr&&tr.hidden)tr=tr.nextElementSibling;
+  const nx=tr&&tr.querySelector(`td[data-c="${t.dataset.c}"]`);nx?nx.focus():t.blur()});
+grid.addEventListener('paste',ev=>{ev.preventDefault();document.execCommand('insertText',false,(ev.clipboardData.getData('text')||'').replace(/[\r\n\t]+/g,' '))});
+grid.addEventListener('change',ev=>{const t=ev.target;
+  if(t.id==='all'){sel.clear();if(t.checked)for(const tr of grid.tBodies[0].rows)if(!tr.hidden)sel.add(+tr.dataset.id);render();$('all').checked=t.checked}
+  else if(t.classList.contains('pick')){const tr=t.closest('tr'),id=+tr.dataset.id;t.checked?sel.add(id):sel.delete(id);tr.classList.toggle('sel',t.checked);flagsAndFilter()}});
+$('tabs').addEventListener('click',ev=>{const k=ev.target.dataset.k;if(k){cur=k;sel.clear();$('q').value='';render()}});
+$('q').addEventListener('input',flagsAndFilter);
+
+function blank(){if(isA()){const d={};A_KEYS.forEach(k=>d[k]=k==='add_dist'?0:'');return d}
+  const d={};P_KEYS.forEach(k=>d[k]=NUMK.has(k)?0:'');d.type=TABS.find(t=>t.k===cur).def;const first=rows()[0];if(first)d.type=first.d.type;return d}
+const store=()=>isA()?S.A:S.P;
+$('bAdd').onclick=()=>{snap();const r=wrap(blank()),st=store(),picked=rows().filter(x=>sel.has(x.id)),after=picked.length?picked[picked.length-1]:rows().slice(-1)[0];
+  after?st.splice(st.indexOf(after)+1,0,r):st.push(r);$('q').value='';render();
+  const tr=grid.querySelector(`tr[data-id="${r.id}"]`);tr.scrollIntoView({block:'nearest'});tr.querySelector('td[data-c]').focus()};
+$('bDup').onclick=()=>{snap();const st=store(),ns=new Set();rows().filter(x=>sel.has(x.id)).forEach(x=>{const r=wrap({...x.d});st.splice(st.indexOf(x)+1,0,r);ns.add(r.id)});
+  sel=ns;render();say(`${ns.size} row(s) duplicated. The copies are selected. Give them new names before exporting.`)};
+$('bDel').onclick=()=>{snap();const n=sel.size;S.A=S.A.filter(r=>!sel.has(r.id));S.P=S.P.filter(r=>!sel.has(r.id));sel.clear();render();say(`${n} row(s) deleted. Undo brings them back.`)};
+$('bUndo').onclick=()=>{const s=undo.pop();if(!s)return;S=JSON.parse(s);sel.clear();render();say('Undone.')};
+$('bSer').onclick=()=>{$('series').hidden=!$('series').hidden};
+$('sNo').onclick=()=>{$('series').hidden=true};
+$('sGo').onclick=()=>{const a=+$('sFrom').value,b=+$('sTo').value,st=+$('sStep').value;
+  if(!(st>0)||!(b>=a)||(b-a)/st>500){say('Not created: check the from, to and step values.','err');return}
+  snap();const names=new Set(S.P.map(r=>show(r.d.name)));let made=0;
+  rows().filter(x=>sel.has(x.id)).forEach(x=>{let at=S.P.indexOf(x);
+    for(let L=a;L<=b+1e-9;L=Math.round((L+st)*1000)/1000){const old='*'+x.d.length,nm=show(x.d.name).includes(old)?show(x.d.name).replace(old,'*'+L):`M${x.d.diameter}*${L}-${x.d.din}`;
+      if(names.has(nm))continue;names.add(nm);S.P.splice(++at,0,wrap({...x.d,length:L,name:nm}));made++}});
+  $('series').hidden=true;render();say(`${made} bolt(s) created. Only length and name were changed. Check the thread length column on the new rows.`,made?'ok':'')};
+
+/* ---------- files ---------- */
+function download(bytes,name,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([bytes],{type:type||'application/octet-stream'}));a.download=name;
+  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
+async function readText(f){const b=new Uint8Array(await f.arrayBuffer());
+  if(b[0]===0xFF&&b[1]===0xFE)return new TextDecoder('utf-16le').decode(b.subarray(2));
+  try{return new TextDecoder('utf-8',{fatal:true}).decode(b)}catch(e){return new TextDecoder('windows-1252').decode(b)}}
+$('bOpen').onclick=()=>$('fT').click();
+$('fT').onchange=async ev=>{const f=ev.target.files[0];ev.target.value='';if(!f)return;
+  try{const n=parseBass(await readText(f));snap();
+    if($('mode').value==='replace'){S=n;loaded=f.name;$('fname').value=f.name;say(`Opened ${f.name}: ${n.A.length} assemblies, ${n.P.length} parts. It replaced what was here.`,'ok')}
+    else{const[a1,a2]=mergeInto(S.A,n.A,'ass_din'),[p1,p2]=mergeInto(S.P,n.P,'name');say(`Added from ${f.name}: ${a1} new and ${a2} updated assemblies, ${p1} new and ${p2} updated parts.`,'ok')}
+    sel.clear();render()}catch(e){say(e.message,'err')}};
+$('bExpT').onclick=()=>{const{n,per}=allErrors();
+  if(n){say(`Not exported: ${n} red cell(s) to fix first (${per.join(', ')}).`,'err');return}
+  if(!S.A.length&&!S.P.length){say('Not exported: the tables are empty.','err');return}
+  let name=$('fname').value.trim()||'bolt_assemblies.bass';if(!/\.bass$/i.test(name))name+='.bass';
+  download(new TextEncoder().encode(bassText()),name);
+  say(`Exported ${name}: ${S.A.length} assemblies, ${S.P.length} parts. In Tekla: File menu → Catalogs → Bolt assembly catalog → Import.`,'ok')};
+
+const csvCell=v=>/[",;\r\n]/.test(v)||/^\s|\s$/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;
+$('bExpC').onclick=()=>{const ks=cols(),lines=[ks.join(',')].concat(rows().map(r=>ks.map(k=>csvCell(show(r.d[k]))).join(',')));
+  const name=TABS.find(t=>t.k===cur).name.toLowerCase().replace(/ /g,'_')+'.csv';
+  download(new TextEncoder().encode('﻿'+lines.join('\r\n')+'\r\n'),name,'text/csv');say(`Exported ${name} (${rows().length} rows).`,'ok')};
+function parseCSV(t){t=t.replace(/^﻿/,'');const first=t.split(/\r?\n/)[0],d=(first.split(';').length>first.split(',').length)?';':',';
+  const out=[];let row=[],c='',q=false;
+  for(let i=0;i<t.length;i++){const ch=t[i];
+    if(q){if(ch==='"'){if(t[i+1]==='"'){c+='"';i++}else q=false}else c+=ch}
+    else if(ch==='"')q=true;else if(ch===d){row.push(c);c=''}
+    else if(ch==='\n'||ch==='\r'){if(ch==='\r'&&t[i+1]==='\n')i++;row.push(c);out.push(row);row=[];c=''}else c+=ch}
+  if(c!==''||row.length){row.push(c);out.push(row)}
+  return out.filter(r=>r.some(x=>x.trim()!==''))}
+$('bImpC').onclick=()=>$('fC').click();
+$('fC').onchange=async ev=>{const f=ev.target.files[0];ev.target.value='';if(!f)return;
+  const data=parseCSV(await readText(f));if(data.length<2){say('Not imported: the CSV needs a header row and at least one data row.','err');return}
+  const head=data.shift().map(h=>h.trim()),known=isA()?A_KEYS:P_KEYS,nk=nameKey();
+  if(!head.includes(nk)){say(`Not imported: the header row has no "${nk}" column. Start from Export CSV on this tab to get the right headers. Nothing was changed.`,'err');return}
+  const list=data.map(r=>{const d=blank();head.forEach((h,i)=>{if(h)d[h]=toVal(h,r[i]??'')});return wrap(d)});
+  const stray=isA()?0:list.filter(r=>kind(r.d.type)!==cur).length;
+  snap();let note;
+  if($('mode').value==='replace'){if(isA())S.A=list;else{const at=S.P.findIndex(r=>kind(r.d.type)===cur);S.P=S.P.filter(r=>kind(r.d.type)!==cur);S.P.splice(at<0?S.P.length:Math.min(at,S.P.length),0,...list)}
+    note=`${list.length} rows replaced this tab`}
+  else{const[a,b]=mergeInto(store(),list,nk);note=`${a} new and ${b} updated rows`}
+  const unk=head.filter(h=>h&&!known.includes(h));
+  sel.clear();render();say(`${note} from ${f.name}.`+(stray?` ${stray} row(s) have a type code that belongs to another tab.`:'')+(unk.length?` Extra columns kept: ${unk.join(', ')}.`:''),'ok')};
+
+if(STARTER){S={A:STARTER.BoltAssemblies.map(wrap),P:STARTER.Bolts.map(wrap)}}
+say('This starts with the assembly from your SS316.bass sample. Edit it, add your own, then export.');
+render();
+</script>
+</body>
+</html>
